@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YouTube → Anki Flashcards</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🎴 YouTube Playlist → Anki Flashcards</h1>
+            <p>Türkçe YouTube playlist'lerinden otomatik flashcard oluşturucu</p>
+        </header>
+
+        <main>
+            <!-- Input Section -->
+            <section id="input-section" class="card">
+                <form id="playlist-form">
+                    <label for="playlist-url">YouTube Playlist URL'si</label>
+                    <div class="input-group">
+                        <input
+                            type="url"
+                            id="playlist-url"
+                            placeholder="https://www.youtube.com/playlist?list=..."
+                            required
+                        >
+                        <button type="submit" id="start-btn">🚀 Başlat</button>
+                    </div>
+                    <p class="hint">Maksimum 20 video işlenir. Ses dosyaları geçici olarak indirilir ve işlem sonrası silinir.</p>
+
+                    <!-- Cookies upload -->
+                    <div class="cookies-section">
+                        <details>
+                            <summary>🔑 YouTube oturum sorunu mu var? <span class="badge">YENİ</span></summary>
+                            <div class="cookies-upload">
+                                <p>YouTube playlist videolarını alabilmek için tarayıcı çerezlerinizi yükleyin:</p>
+                                <ol>
+                                    <li>Tarayıcınıza <strong>"cookies.txt"</strong> eklentisi ekleyin (Chrome Web Mağazası'ndan)</li>
+                                    <li>YouTube'da oturum açın</li>
+                                    <li>Eklenti ile <strong>cookies.txt</strong> dosyasını dışa aktarın</li>
+                                    <li>Aşağıdan dosyayı yükleyin</li>
+                                </ol>
+                                <div class="file-input-group">
+                                    <input type="file" id="cookies-file" accept=".txt">
+                                    <button type="button" id="upload-cookies-btn" class="btn-small">📤 Yükle</button>
+                                </div>
+                                <div id="cookies-status" class="cookies-status hidden"></div>
+                            </div>
+                        </details>
+                    </div>
+                </form>
+            </section>
+
+            <!-- Progress Section (hidden initially) -->
+            <section id="progress-section" class="card hidden">
+                <h2>İşlem Durumu</h2>
+                <div id="status-message">Başlatılıyor...</div>
+                <div class="progress-bar-container">
+                    <div id="progress-bar" class="progress-bar" style="width: 0%"></div>
+                </div>
+                <div id="video-counter">0 / 0</div>
+                <div id="spinner" class="hidden">⏳ İşleniyor...</div>
+            </section>
+
+            <!-- Result Section (hidden initially) -->
+            <section id="result-section" class="card hidden">
+                <h2>✅ Tamamlandı!</h2>
+                <p id="result-message"></p>
+                <div class="button-group">
+                    <a id="download-link" class="btn btn-primary" href="#" download>📥 Anki Destesini İndir (.apkg)</a>
+                    <button id="new-task-btn" class="btn btn-secondary">🔄 Yeni Playlist</button>
+                </div>
+            </section>
+
+            <!-- Error Section (hidden initially) -->
+            <section id="error-section" class="card card-error hidden">
+                <h2>❌ Hata</h2>
+                <p id="error-message"></p>
+                <button id="retry-btn" class="btn btn-secondary">🔄 Tekrar Dene</button>
+            </section>
+        </main>
+
+        <footer>
+            <p>Powered by Whisper + Ollama (Mistral) + Genanki</p>
+        </footer>
+    </div>
+
+    <script>
+        let currentTaskId = null;
+        let pollInterval = null;
+
+        const form = document.getElementById('playlist-form');
+        const urlInput = document.getElementById('playlist-url');
+        const startBtn = document.getElementById('start-btn');
+        const progressSection = document.getElementById('progress-section');
+        const resultSection = document.getElementById('result-section');
+        const errorSection = document.getElementById('error-section');
+        const inputSection = document.getElementById('input-section');
+        const statusMessage = document.getElementById('status-message');
+        const progressBar = document.getElementById('progress-bar');
+        const videoCounter = document.getElementById('video-counter');
+        const spinner = document.getElementById('spinner');
+        const resultMessage = document.getElementById('result-message');
+        const downloadLink = document.getElementById('download-link');
+        const errorMessage = document.getElementById('error-message');
+
+        // ── Cookies upload ────────────────────────────────────────
+        let uploadedCookiesFile = null;
+
+        document.getElementById('upload-cookies-btn').addEventListener('click', async () => {
+            const fileInput = document.getElementById('cookies-file');
+            const file = fileInput.files[0];
+            if (!file) {
+                document.getElementById('cookies-status').textContent = '⚠️ Lütfen bir cookies.txt dosyası seçin.';
+                document.getElementById('cookies-status').classList.remove('hidden');
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const res = await fetch('/upload-cookies', { method: 'POST', body: formData });
+                const data = await res.json();
+                const statusEl = document.getElementById('cookies-status');
+                if (data.error) {
+                    statusEl.textContent = '❌ ' + data.error;
+                } else {
+                    uploadedCookiesFile = data.filepath;
+                    statusEl.textContent = data.message;
+                }
+                statusEl.classList.remove('hidden');
+            } catch (err) {
+                document.getElementById('cookies-status').textContent = '❌ Yükleme hatası: ' + err.message;
+                document.getElementById('cookies-status').classList.remove('hidden');
+            }
+        });
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const url = urlInput.value.trim();
+            if (!url) return;
+
+            // Show progress
+            startBtn.disabled = true;
+            startBtn.textContent = '⏳ İşleniyor...';
+            inputSection.classList.add('hidden');
+            errorSection.classList.add('hidden');
+            resultSection.classList.add('hidden');
+            progressSection.classList.remove('hidden');
+            spinner.classList.remove('hidden');
+            progressBar.style.width = '0%';
+            statusMessage.textContent = 'Playlist bilgileri alınıyor...';
+            videoCounter.textContent = '0 / 0';
+
+            try {
+                const res = await fetch('/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url, cookies_file: uploadedCookiesFile })
+                });
+                const data = await res.json();
+
+                if (data.error) {
+                    showError(data.error);
+                    return;
+                }
+
+                currentTaskId = data.task_id;
+                startPolling(currentTaskId);
+            } catch (err) {
+                showError('Sunucuya bağlanılamadı: ' + err.message);
+            }
+        });
+
+        function startPolling(taskId) {
+            pollInterval = setInterval(async () => {
+                try {
+                    const res = await fetch(`/progress/${taskId}`);
+                    const data = await res.json();
+
+                    if (data.error) {
+                        showError(data.error);
+                        stopPolling();
+                        return;
+                    }
+
+                    updateUI(data);
+
+                    if (data.status === 'complete' || data.status === 'error') {
+                        stopPolling();
+                    }
+                } catch (err) {
+                    showError('Bağlantı hatası: ' + err.message);
+                    stopPolling();
+                }
+            }, 2000);
+        }
+
+        function stopPolling() {
+            if (pollInterval) {
+                clearInterval(pollInterval);
+                pollInterval = null;
+            }
+            startBtn.disabled = false;
+            startBtn.textContent = '🚀 Başlat';
+        }
+
+        function updateUI(data) {
+            statusMessage.textContent = data.message || '';
+            videoCounter.textContent = `${data.current_video || 0} / ${data.total || 0}`;
+
+            if (data.total > 0) {
+                const pct = Math.min(100, Math.round((data.progress / data.total) * 100));
+                progressBar.style.width = pct + '%';
+            }
+
+            if (data.status === 'complete') {
+                spinner.classList.add('hidden');
+                progressSection.classList.add('hidden');
+                resultSection.classList.remove('hidden');
+                resultMessage.textContent = data.message || 'Flashcard\'lar başarıyla oluşturuldu!';
+                downloadLink.href = `/download/${currentTaskId}`;
+                // Start download automatically
+                setTimeout(() => downloadLink.click(), 500);
+            }
+
+            if (data.status === 'error') {
+                showError(data.message || data.error || 'Bilinmeyen bir hata oluştu.');
+            }
+        }
+
+        function showError(msg) {
+            stopPolling();
+            spinner.classList.add('hidden');
+            progressSection.classList.add('hidden');
+            errorSection.classList.remove('hidden');
+            errorMessage.textContent = msg;
+            startBtn.disabled = false;
+            startBtn.textContent = '🚀 Başlat';
+        }
+
+        // New task / retry
+        document.getElementById('new-task-btn').addEventListener('click', resetForm);
+        document.getElementById('retry-btn').addEventListener('click', resetForm);
+
+        function resetForm() {
+            resultSection.classList.add('hidden');
+            errorSection.classList.add('hidden');
+            inputSection.classList.remove('hidden');
+            urlInput.value = '';
+            urlInput.focus();
+            // Cleanup task on server
+            if (currentTaskId) {
+                fetch(`/cleanup/${currentTaskId}`, { method: 'POST' }).catch(() => {});
+                currentTaskId = null;
+            }
+        }
+    </script>
+</body>
+</html>

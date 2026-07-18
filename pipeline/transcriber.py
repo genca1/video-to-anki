@@ -13,13 +13,15 @@ AUDIO_DIR = Path(__file__).resolve().parent.parent / "downloads"
 
 
 def download_audio(video_url: str, output_template: str = None,
-                   log_fn: Optional[Callable[[str], None]] = None) -> str:
+                   log_fn: Optional[Callable[[str], None]] = None,
+                   cookies_file: Optional[str] = None) -> str:
     """Download audio from a YouTube video as mp3 using yt-dlp.
 
     Args:
         video_url: The YouTube video URL.
         output_template: Template for output file path.
         log_fn: Optional callback for log messages.
+        cookies_file: Optional path to a cookies.txt file.
 
     Returns:
         Path to the downloaded mp3 file.
@@ -34,6 +36,13 @@ def download_audio(video_url: str, output_template: str = None,
 
     log_fn(f"yt-dlp ile ses indiriliyor: {video_url}")
 
+    # Try project-root cookies.txt as fallback
+    cookies_path = cookies_file
+    if not cookies_path:
+        project_cookies = Path(__file__).resolve().parent.parent / "cookies.txt"
+        if project_cookies.exists():
+            cookies_path = str(project_cookies)
+
     cmd = [
         "yt-dlp",
         "-x",                     # extract audio
@@ -41,8 +50,13 @@ def download_audio(video_url: str, output_template: str = None,
         "--audio-quality", "0",   # best quality
         "-o", output_template,
         "--no-warnings",
-        video_url,
     ]
+
+    if cookies_path:
+        cmd.extend(["--cookies", cookies_path])
+        log_fn(f"Çerez dosyası kullanılıyor: {cookies_path}")
+
+    cmd.append(video_url)
 
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:

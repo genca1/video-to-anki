@@ -92,7 +92,7 @@ def _process_playlist(task_id: str, playlist_url: str, cookies_file: str = None)
             # 2. Download audio
             _update_task(task_id, message=f"[{idx+1}/{total}] {title} — indiriliyor...")
             try:
-                audio_path = download_audio(video_url, log_fn=log)
+                audio_path = download_audio(video_url, log_fn=log, cookies_file=cookies_file)
                 size_mb = os.path.getsize(audio_path) / (1024 * 1024)
                 log(f"[{idx+1}/{total}] {title} — indirildi ({size_mb:.1f} MB): {audio_path}")
             except Exception as e:

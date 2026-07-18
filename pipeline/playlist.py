@@ -33,7 +33,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 COOKIES_FILE = PROJECT_ROOT / "cookies.txt"
 
 
-def fetch_playlist_videos(playlist_url: str, max_videos: int = 20,
+def fetch_playlist_videos(playlist_url: str, max_videos: int = 50,
                           cookies_file: Optional[str] = None) -> List[Dict[str, str]]:
     """Extract video IDs and titles from a YouTube playlist.
 
@@ -44,7 +44,7 @@ def fetch_playlist_videos(playlist_url: str, max_videos: int = 20,
 
     Args:
         playlist_url: The full YouTube playlist URL.
-        max_videos: Maximum number of videos to process (default 20).
+        max_videos: Maximum number of videos to process (default 50).
         cookies_file: Optional path to a cookies.txt file.
 
     Returns:
@@ -141,7 +141,7 @@ def _find_browser_with_cookies() -> Optional[str]:
 
 def _fetch_with_cookies(
     playlist_url: str,
-    max_videos: int = 20,
+    max_videos: int = 50,
     browser: Optional[str] = None,
     cookies_file: Optional[str] = None,
     flat_playlist: bool = True,

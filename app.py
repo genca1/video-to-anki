@@ -39,7 +39,7 @@ def _process_playlist(task_id: str, playlist_url: str, cookies_file: str = None)
         # 1. Fetch playlist
         _update_task(task_id, status="fetching", progress=0,
                      message="Playlist bilgileri alınıyor...")
-        videos = fetch_playlist_videos(playlist_url, max_videos=20,
+        videos = fetch_playlist_videos(playlist_url, max_videos=50,
                                        cookies_file=cookies_file)
         total = len(videos)
         _update_task(task_id, total=total)

@@ -8,7 +8,7 @@ Handles long transcripts by:
 
 import json
 import requests
-from typing import List, Dict, Tuple
+from typing import List, Dict, Callable, Optional
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 MODEL = "mistral"
@@ -18,8 +18,12 @@ CHUNK_SIZE = 3000
 OVERLAP = 200
 
 
-def _ollama_generate(prompt: str, timeout: int = 120) -> str:
+def _ollama_generate(prompt: str, timeout: int = 120, log_fn: Optional[Callable[[str], None]] = None) -> str:
     """Send a prompt to Ollama and return the raw response text."""
+    if log_fn is None:
+        log_fn = lambda msg: None
+
+    log_fn(f"Ollama ({MODEL}) isteği gönderiliyor, prompt uzunluğu: {len(prompt)} karakter")
     payload = {
         "model": MODEL,
         "prompt": prompt,
@@ -32,12 +36,18 @@ def _ollama_generate(prompt: str, timeout: int = 120) -> str:
         response = requests.post(OLLAMA_URL, json=payload, timeout=timeout)
         response.raise_for_status()
         data = response.json()
-        return data.get("response", "").strip()
+        response_text = data.get("response", "").strip()
+        log_fn(f"Ollama yanıtı: {len(response_text)} karakter")
+        return response_text
     except requests.exceptions.RequestException as e:
+        log_fn(f"Ollama hatası: {e}")
+        if hasattr(e, 'response') and e.response is not None:
+            log_fn(f"  Status: {e.response.status_code}, Body: {e.response.text[:500]}")
         raise RuntimeError(f"Ollama request failed: {e}")
 
 
-def _chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = OVERLAP) -> List[str]:
+def _chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = OVERLAP,
+                log_fn: Optional[Callable[[str], None]] = None) -> List[str]:
     """Split text into overlapping chunks at sentence boundaries."""
     if len(text) <= chunk_size:
         return [text]
@@ -72,7 +82,8 @@ def _chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = OVERLAP)
     return [c for c in chunks if c]
 
 
-def _synthesize_chunk(chunk: str, video_title: str) -> str:
+def _synthesize_chunk(chunk: str, video_title: str,
+                      log_fn: Optional[Callable[[str], None]] = None) -> str:
     """Extract key bullet points from a transcript chunk.
 
     Returns a synthesis string (Turkish).
@@ -86,10 +97,11 @@ Transkript parçası:
 
 Önemli bilgileri kısa ve öz maddeler halinde yaz:
 """
-    return _ollama_generate(prompt, timeout=60)
+    return _ollama_generate(prompt, timeout=60, log_fn=log_fn)
 
 
-def _generate_flashcards_from_summaries(all_summaries: str, video_title: str) -> List[Dict[str, str]]:
+def _generate_flashcards_from_summaries(all_summaries: str, video_title: str,
+                                         log_fn: Optional[Callable[[str], None]] = None) -> List[Dict[str, str]]:
     """Generate Q&A flashcards from the combined summaries of all chunks."""
     prompt = f"""
 Aşağıdaki metin, "{video_title}" videosunun tüm transkriptinden çıkarılan önemli noktaların özetidir.
@@ -106,11 +118,16 @@ Yanıtını SADECE aşağıdaki JSON formatında ver, başka hiçbir şey yazma:
   {{"question": "Soru 2", "answer": "Cevap 2"}}
 ]
 """
-    raw = _ollama_generate(prompt, timeout=120)
-    return _parse_json_from_response(raw)
+    raw = _ollama_generate(prompt, timeout=120, log_fn=log_fn)
+    cards = _parse_json_from_response(raw)
+    log_fn(f"Flashcard ayrıştırma: {len(cards)} kart bulundu")
+    if not cards:
+        log_fn(f"Ham yanıt (JSON ayrıştırılamadı): {raw[:300]}...")
+    return cards
 
 
-def extract_flashcards(transcript: str, video_title: str = "") -> List[Dict[str, str]]:
+def extract_flashcards(transcript: str, video_title: str = "",
+                       log_fn: Optional[Callable[[str], None]] = None) -> List[Dict[str, str]]:
     """Extract flashcards from a transcript using a synthesis pipeline.
 
     For long transcripts, the text is chunked, each chunk is synthesized
@@ -120,26 +137,34 @@ def extract_flashcards(transcript: str, video_title: str = "") -> List[Dict[str,
     Args:
         transcript: Full transcript text (any length).
         video_title: Title of the video (for context).
+        log_fn: Optional callback for log messages.
 
     Returns:
         A list of dicts with 'question' and 'answer' keys.
     """
+    if log_fn is None:
+        log_fn = lambda msg: None
+
     # Chunk the transcript
-    chunks = _chunk_text(transcript)
+    chunks = _chunk_text(transcript, log_fn=log_fn)
+    log_fn(f"Transkript {len(chunks)} parçaya bölündü")
 
     if len(chunks) == 1:
         # Short transcript – generate flashcards directly
-        return _generate_flashcards_from_summaries(transcript, video_title)
+        log_fn("Kısa transkript, doğrudan flashcard oluşturuluyor")
+        return _generate_flashcards_from_summaries(transcript, video_title, log_fn=log_fn)
 
     # Phase 1: Synthesize each chunk
     summaries = []
     for i, chunk in enumerate(chunks):
-        summary = _synthesize_chunk(chunk, video_title)
+        log_fn(f"Bölüm {i+1}/{len(chunks)} sentezleniyor...")
+        summary = _synthesize_chunk(chunk, video_title, log_fn=log_fn)
         summaries.append(f"[Bölüm {i+1}/{len(chunks)} özeti]\n{summary}")
 
     # Phase 2: Combine summaries and generate flashcards
     combined_summary = "\n\n".join(summaries)
-    return _generate_flashcards_from_summaries(combined_summary, video_title)
+    log_fn(f"Tüm bölüm özetleri birleştirildi: {len(combined_summary)} karakter")
+    return _generate_flashcards_from_summaries(combined_summary, video_title, log_fn=log_fn)
 
 
 # ── JSON parsing helpers ─────────────────────────────────────────────────

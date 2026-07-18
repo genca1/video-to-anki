@@ -61,6 +61,17 @@
                 </div>
                 <div id="video-counter">0 / 0</div>
                 <div id="spinner" class="hidden">⏳ İşleniyor...</div>
+
+                <!-- Live logs -->
+                <div class="logs-section">
+                    <details>
+                        <summary id="logs-summary">📋 Canlı Loglar</summary>
+                        <div id="logs-container" class="logs-container">
+                            <pre id="logs-content" class="logs-content">Loglar bekleniyor...</pre>
+                            <button id="copy-logs-btn" class="btn-small btn-copy">📋 Kopyala</button>
+                        </div>
+                    </details>
+                </div>
             </section>
 
             <!-- Result Section (hidden initially) -->
@@ -71,6 +82,16 @@
                     <a id="download-link" class="btn btn-primary" href="#" download>📥 Anki Destesini İndir (.apkg)</a>
                     <button id="new-task-btn" class="btn btn-secondary">🔄 Yeni Playlist</button>
                 </div>
+                <!-- Logs in result -->
+                <div class="logs-section">
+                    <details>
+                        <summary>📋 İşlem Logları</summary>
+                        <div class="logs-container">
+                            <pre id="result-logs-content" class="logs-content">Loglar yükleniyor...</pre>
+                            <button id="copy-result-logs-btn" class="btn-small btn-copy">📋 Kopyala</button>
+                        </div>
+                    </details>
+                </div>
             </section>
 
             <!-- Error Section (hidden initially) -->
@@ -78,6 +99,16 @@
                 <h2>❌ Hata</h2>
                 <p id="error-message"></p>
                 <button id="retry-btn" class="btn btn-secondary">🔄 Tekrar Dene</button>
+                <!-- Logs in error -->
+                <div class="logs-section">
+                    <details>
+                        <summary>📋 Hata Logları</summary>
+                        <div class="logs-container">
+                            <pre id="error-logs-content" class="logs-content">Loglar yükleniyor...</pre>
+                            <button id="copy-error-logs-btn" class="btn-small btn-copy">📋 Kopyala</button>
+                        </div>
+                    </details>
+                </div>
             </section>
         </main>
 
@@ -104,6 +135,13 @@
         const resultMessage = document.getElementById('result-message');
         const downloadLink = document.getElementById('download-link');
         const errorMessage = document.getElementById('error-message');
+
+        // Log elements
+        const logsContent = document.getElementById('logs-content');
+        const resultLogsContent = document.getElementById('result-logs-content');
+        const errorLogsContent = document.getElementById('error-logs-content');
+        const logsSummary = document.getElementById('logs-summary');
+        const logsContainer = document.getElementById('logs-container');
 
         // ── Cookies upload ────────────────────────────────────────
         let uploadedCookiesFile = null;
@@ -153,6 +191,7 @@
             progressBar.style.width = '0%';
             statusMessage.textContent = 'Playlist bilgileri alınıyor...';
             videoCounter.textContent = '0 / 0';
+            logsContent.textContent = 'Loglar bekleniyor...';
 
             try {
                 const res = await fetch('/start', {
@@ -186,9 +225,23 @@
                         return;
                     }
 
+                    // Update logs in real-time
+                    if (data.logs && data.logs.length > 0) {
+                        logsContent.textContent = data.logs.join('\n');
+                        // Auto-scroll to bottom
+                        logsContent.scrollTop = logsContent.scrollHeight;
+                        // Update summary with last log
+                        const lastLog = data.logs[data.logs.length - 1];
+                        if (lastLog && logsSummary) {
+                            logsSummary.textContent = '📋 Canlı Loglar — ' + lastLog.substring(0, 60);
+                        }
+                    }
+
                     updateUI(data);
 
                     if (data.status === 'complete' || data.status === 'error') {
+                        // Load final logs into the result/error section
+                        loadFinalLogs(taskId);
                         stopPolling();
                     }
                 } catch (err) {
@@ -239,6 +292,51 @@
             errorMessage.textContent = msg;
             startBtn.disabled = false;
             startBtn.textContent = '🚀 Başlat';
+        }
+
+        async function loadFinalLogs(taskId) {
+            try {
+                const res = await fetch(`/logs/${taskId}`);
+                const text = await res.text();
+                if (resultLogsContent) resultLogsContent.textContent = text;
+                if (errorLogsContent) errorLogsContent.textContent = text;
+            } catch (err) {
+                const msg = 'Loglar yüklenemedi: ' + err.message;
+                if (resultLogsContent) resultLogsContent.textContent = msg;
+                if (errorLogsContent) errorLogsContent.textContent = msg;
+            }
+        }
+
+        // ── Copy logs buttons ──────────────────────────────────────
+        document.getElementById('copy-logs-btn').addEventListener('click', () => {
+            copyLogsContent('logs-content');
+        });
+        document.getElementById('copy-result-logs-btn').addEventListener('click', () => {
+            copyLogsContent('result-logs-content');
+        });
+        document.getElementById('copy-error-logs-btn').addEventListener('click', () => {
+            copyLogsContent('error-logs-content');
+        });
+
+        function copyLogsContent(elementId) {
+            const el = document.getElementById(elementId);
+            if (!el) return;
+            navigator.clipboard.writeText(el.textContent).then(() => {
+                const btn = el.parentElement.querySelector('.btn-copy');
+                if (btn) {
+                    const orig = btn.textContent;
+                    btn.textContent = '✅ Kopyalandı!';
+                    setTimeout(() => { btn.textContent = orig; }, 2000);
+                }
+            }).catch(() => {
+                // Fallback
+                const range = document.createRange();
+                range.selectNode(el);
+                window.getSelection().removeAllRanges();
+                window.getSelection().addRange(range);
+                document.execCommand('copy');
+                window.getSelection().removeAllRanges();
+            });
         }
 
         // New task / retry

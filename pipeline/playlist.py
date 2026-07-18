@@ -13,7 +13,7 @@ import subprocess
 import logging
 import os
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,8 @@ COOKIES_FILE = PROJECT_ROOT / "cookies.txt"
 
 
 def fetch_playlist_videos(playlist_url: str, max_videos: int = 50,
-                          cookies_file: Optional[str] = None) -> List[Dict[str, str]]:
+                          cookies_file: Optional[str] = None,
+                          log_fn: Optional[Callable[[str], None]] = None) -> List[Dict[str, str]]:
     """Extract video IDs and titles from a YouTube playlist.
 
     Tries multiple strategies in order of reliability:
@@ -46,6 +47,7 @@ def fetch_playlist_videos(playlist_url: str, max_videos: int = 50,
         playlist_url: The full YouTube playlist URL.
         max_videos: Maximum number of videos to process (default 50).
         cookies_file: Optional path to a cookies.txt file.
+        log_fn: Optional callback for log messages.
 
     Returns:
         A list of dicts with 'id', 'title', and 'url' keys.
@@ -53,54 +55,76 @@ def fetch_playlist_videos(playlist_url: str, max_videos: int = 50,
     Raises:
         RuntimeError: If all methods fail with detailed guidance.
     """
+    if log_fn is None:
+        log_fn = lambda msg: None
+
     # Strategy 1: explicit cookies.txt
     if cookies_file:
+        log_fn(f"Strateji 1: cookies.txt dosyası kullanılıyor: {cookies_file}")
         videos = _fetch_with_cookies(playlist_url, max_videos=max_videos,
                                      cookies_file=cookies_file)
         if videos:
+            log_fn(f"Strateji 1 başarılı: {len(videos)} video bulundu")
             return videos
+        log_fn("Strateji 1 başarısız, sonraki stratejiye geçiliyor")
 
     # Strategy 2: cookies.txt in project root
     if COOKIES_FILE.exists():
-        logger.info("Found cookies.txt in project root")
+        log_fn(f"Strateji 2: proje kökündeki cookies.txt kullanılıyor: {COOKIES_FILE}")
         videos = _fetch_with_cookies(playlist_url, max_videos=max_videos,
                                      cookies_file=str(COOKIES_FILE))
         if videos:
+            log_fn(f"Strateji 2 başarılı: {len(videos)} video bulundu")
             return videos
+        log_fn("Strateji 2 başarısız, sonraki stratejiye geçiliyor")
 
     # Strategy 3: try without flat-playlist (web scrape hybrid mode)
+    log_fn("Strateji 3: çerez olmadan web scrape modu deneniyor")
     videos = _fetch_with_cookies(playlist_url, max_videos=max_videos,
                                  flat_playlist=False)
     if videos:
+        log_fn(f"Strateji 3 başarılı: {len(videos)} video bulundu")
         return videos
+    log_fn("Strateji 3 başarısız, sonraki stratejiye geçiliyor")
 
     # Strategy 4: try browser cookies (flat mode)
+    log_fn("Strateji 4: tarayıcı çerezleri aranıyor (flat mode)")
     browser = _find_browser_with_cookies()
     if browser:
-        logger.info(f"Trying cookies from {browser}")
+        log_fn(f"Tarayıcı bulundu: {browser}")
         videos = _fetch_with_cookies(playlist_url, max_videos=max_videos,
                                      browser=browser)
         if videos:
+            log_fn(f"Strateji 4 başarılı ({browser}): {len(videos)} video bulundu")
             return videos
+        log_fn("Strateji 4 başarısız, sonraki stratejiye geçiliyor")
+    else:
+        log_fn("Hiçbir tarayıcıda çerez bulunamadı")
 
     # Strategy 5: try browser cookies (web scrape mode)
     if browser:
-        logger.info(f"Trying cookies from {browser} (web scrape mode)")
+        log_fn(f"Strateji 5: {browser} çerezleri ile web scrape modu deneniyor")
         videos = _fetch_with_cookies(playlist_url, max_videos=max_videos,
                                      browser=browser, flat_playlist=False)
         if videos:
+            log_fn(f"Strateji 5 başarılı: {len(videos)} video bulundu")
             return videos
+        log_fn("Strateji 5 başarısız, sonraki stratejiye geçiliyor")
 
     # Strategy 6: try ALL other browsers as a last resort
+    log_fn("Strateji 6: diğer tüm tarayıcılar deneniyor")
     for b in _BROWSERS:
         if b == browser:
             continue  # already tried
+        log_fn(f"Tarayıcı deneniyor: {b}")
         try:
             videos = _fetch_with_cookies(playlist_url, max_videos=max_videos,
                                          browser=b)
             if videos:
+                log_fn(f"Strateji 6 başarılı ({b}): {len(videos)} video bulundu")
                 return videos
-        except Exception:
+        except Exception as e:
+            log_fn(f"  {b} hatası: {e}")
             continue
 
     # All strategies failed
@@ -186,6 +210,7 @@ def _fetch_with_cookies(
         return []
 
     if result.returncode != 0 and not result.stdout.strip():
+        logger.warning(f"yt-dlp stderr: {result.stderr[:500]}")
         return []
 
     videos = []

@@ -3,6 +3,7 @@
 import os
 import subprocess
 from pathlib import Path
+from typing import Callable, Optional
 from faster_whisper import WhisperModel
 
 # Determine the best device automatically
@@ -11,20 +12,27 @@ import torch
 AUDIO_DIR = Path(__file__).resolve().parent.parent / "downloads"
 
 
-def download_audio(video_url: str, output_template: str = None) -> str:
+def download_audio(video_url: str, output_template: str = None,
+                   log_fn: Optional[Callable[[str], None]] = None) -> str:
     """Download audio from a YouTube video as mp3 using yt-dlp.
 
     Args:
         video_url: The YouTube video URL.
         output_template: Template for output file path.
+        log_fn: Optional callback for log messages.
 
     Returns:
         Path to the downloaded mp3 file.
     """
+    if log_fn is None:
+        log_fn = lambda msg: None
+
     os.makedirs(AUDIO_DIR, exist_ok=True)
 
     if output_template is None:
         output_template = str(AUDIO_DIR / "%(id)s.%(ext)s")
+
+    log_fn(f"yt-dlp ile ses indiriliyor: {video_url}")
 
     cmd = [
         "yt-dlp",
@@ -46,28 +54,44 @@ def download_audio(video_url: str, output_template: str = None) -> str:
         raise FileNotFoundError("No mp3 file found after download.")
     # Return the most recently modified file
     files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
-    return str(files[0])
+    downloaded = str(files[0])
+    size_mb = os.path.getsize(downloaded) / (1024 * 1024)
+    log_fn(f"Ses indirildi: {downloaded} ({size_mb:.1f} MB)")
+    return downloaded
 
 
-def transcribe_audio(audio_path: str, language: str = "tr") -> str:
+def transcribe_audio(audio_path: str, language: str = "tr",
+                     log_fn: Optional[Callable[[str], None]] = None) -> str:
     """Transcribe an audio file using faster-whisper.
 
     Args:
         audio_path: Path to the audio file.
         language: Language code (default 'tr' for Turkish).
+        log_fn: Optional callback for log messages.
 
     Returns:
         Full transcript text.
     """
+    if log_fn is None:
+        log_fn = lambda msg: None
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     compute_type = "float16" if device == "cuda" else "int8"
+    log_fn(f"Whisper modeli yükleniyor (large-v3, device={device}, compute_type={compute_type})...")
 
     model = WhisperModel("large-v3", device=device, compute_type=compute_type)
 
-    segments, _ = model.transcribe(audio_path, language=language, beam_size=5)
+    log_fn(f"Transkripsiyon başladı: {audio_path}")
+    segments, info = model.transcribe(audio_path, language=language, beam_size=5)
+
+    log_fn(f"Tahmini dil: {info.language}, olasılık: {info.language_probability:.2f}")
 
     transcript_parts = []
+    segment_count = 0
     for segment in segments:
         transcript_parts.append(segment.text)
+        segment_count += 1
 
-    return " ".join(transcript_parts)
+    transcript = " ".join(transcript_parts)
+    log_fn(f"Transkripsiyon tamam: {segment_count} segment, {len(transcript)} karakter")
+    return transcript

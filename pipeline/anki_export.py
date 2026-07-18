@@ -2,7 +2,7 @@
 
 import genanki
 import hashlib
-from typing import List, Dict
+from typing import List, Dict, Callable, Optional
 from pathlib import Path
 
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "outputs"
@@ -37,6 +37,7 @@ def create_anki_deck(
     cards: List[Dict[str, str]],
     deck_name: str = "YouTube Flashcards",
     source_map: Dict[int, str] = None,
+    log_fn: Optional[Callable[[str], None]] = None,
 ) -> str:
     """Create an .apkg file from a list of flashcards.
 
@@ -44,12 +45,18 @@ def create_anki_deck(
         cards: List of dicts with 'question' and 'answer'.
         deck_name: Name for the Anki deck.
         source_map: Optional mapping from card index to video title.
+        log_fn: Optional callback for log messages.
 
     Returns:
         Path to the generated .apkg file.
     """
+    if log_fn is None:
+        log_fn = lambda msg: None
+
     import os
     os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+    log_fn(f"Anki destesi oluşturuluyor: '{deck_name}', {len(cards)} kart")
 
     deck = genanki.Deck(DECK_ID, deck_name)
     model = _create_model()
@@ -67,4 +74,6 @@ def create_anki_deck(
     output_path = str(OUTPUT_DIR / f"{safe_name}_{hash(deck_name) % 10000}.apkg")
 
     genanki.Package(deck).write_to_file(output_path)
+    file_size = os.path.getsize(output_path) / 1024
+    log_fn(f"✅ Anki destesi kaydedildi: {output_path} ({file_size:.1f} KB)")
     return output_path
